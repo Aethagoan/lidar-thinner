@@ -58,10 +58,10 @@ if __name__ == "__main__":
     simplifier = SurfaceSimplifier(tolerance=0.03)
     for name, gen in TESTS:
         pts = gen(rng)
-        reps, regions = simplifier.simplify(pts)
-        bound_indices = [idx for reg in regions for idx in reg.boundary_indices()]
+        triangles = simplifier.simplify(pts)
+        bound_indices = sorted(set(idx for tri in triangles for idx in tri))
         print(f"\n{name}")
         print(f"Input points: {len(pts)}")
-        print(f"Representative points: {len(reps)}")
-        print(f"Bound points: {len(bound_indices)}")
-        print(f"Compression ratio: {len(pts)/len(reps):.2f}")
+        print(f"Triangles: {len(triangles)}")
+        print(f"Boundary indices: {len(bound_indices)}")
+        print(f"Compression ratio: {len(pts)/len(bound_indices):.2f}")

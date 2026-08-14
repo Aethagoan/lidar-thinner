@@ -26,41 +26,58 @@ class SurfaceSimplifier:
         return grid
 
     def simplify(self, points):
+        """Return a list of triangle indices that cover the point cloud.
+
+        For each unassigned point a triangle is seeded from the point and
+        two other points in the same (or neighboring) cell.  Points are
+        added as long as they lie within tolerance of the triangle’s
+        plane and project inside the triangle.  The final triangle is
+        appended to the result.
+        """
         points = np.asarray(points)
         grid = self.build_grid(points)
-        point_used = np.zeros(len(points), dtype=bool)
-        representatives = []
-        regions = []
+        used = np.zeros(len(points), dtype=bool)
+        triangles = []
 
         for seed_index, seed in enumerate(points):
-            if point_used[seed_index]:
+            if used[seed_index]:
+                continue
+            init_vertices = [seed_index]
+            start_cell = grid.cell_index(seed)
+            for idx in grid.cells[start_cell].points:
+                if idx != seed_index:
+                    init_vertices.append(idx)
+                    if len(init_vertices) == 3:
+                        break
+            if len(init_vertices) < 3:
+                for neigh in grid.neighbor_cells(start_cell):
+                    for idx in grid.cells[neigh].points:
+                        if idx not in init_vertices:
+                            init_vertices.append(idx)
+                            if len(init_vertices) == 3:
+                                break
+                    if len(init_vertices) == 3:
+                        break
+            if len(init_vertices) < 3:
                 continue
             region = Region()
-            queue = deque()
-            visited_cells = set()
-            start = grid.cell_index(seed)
-            queue.append(start)
+            if not region.add_vertices(init_vertices, points):
+                continue
+            for idx in init_vertices:
+                used[idx] = True
+            queue = deque(grid.neighbor_cells(start_cell))
             while queue:
                 cell = queue.popleft()
-                if cell in visited_cells:
-                    continue
-                visited_cells.add(cell)
                 if cell not in grid.cells:
                     continue
-                current = grid.cells[cell]
-                for idx in current.points:
-                    if point_used[idx]:
+                for idx in grid.cells[cell].points:
+                    if used[idx]:
                         continue
                     p = points[idx]
-                    if region.accepts(p, self.tolerance):
-                        region.add(idx, p)
-                        point_used[idx] = True
-                        for neighbor in grid.neighbor_cells(cell):
-                            if neighbor not in visited_cells:
-                                queue.append(neighbor)
-            if len(region.points):
-                representatives.append(region.centroid)
-                # compute boundary indices for later TIN usage
-                region.boundary = region.boundary_indices()
-                regions.append(region)
-        return np.asarray(representatives), regions
+                    if region.accepts(p, idx, points, self.tolerance):
+                        used[idx] = True
+                        for n in grid.neighbor_cells(cell):
+                            queue.append(n)
+            triangles.append(tuple(region.vertices))
+
+        return triangles
