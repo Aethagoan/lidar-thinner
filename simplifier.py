@@ -1,4 +1,5 @@
 import numpy as np
+
 from collections import deque
 from spatial_hash import SpatialHash
 from region import Region
@@ -59,5 +60,7 @@ class SurfaceSimplifier:
                                 queue.append(neighbor)
             if len(region.points):
                 representatives.append(region.centroid)
+                # compute boundary indices for later TIN usage
+                region.boundary = region.boundary_indices()
                 regions.append(region)
         return np.asarray(representatives), regions

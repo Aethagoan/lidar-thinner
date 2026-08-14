@@ -184,6 +184,7 @@ dependencies:
   - re2=2025.11.05=h94463f1_2
   - readline=8.3=h853b02a_0
   - s2n=1.7.5=h7e3ee7f_1
+  - scipy=1.18.0=py314hf07bd8e_0
   - snappy=1.2.2=h03e3b7b_1
   - spdlog=1.17.0=hb6aa676_2
   - sqlite=3.53.4=h04a0ce9_0

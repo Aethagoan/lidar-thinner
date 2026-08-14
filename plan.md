@@ -12,9 +12,9 @@
 ## steps
 
 [X] integrate PDAL for LAS/LAZ input. (import, ready file for integrated use.)
-[ ] import SciPy.
-[ ] Review algorithm, brainstorm effective TIN generation.
-[ ] compare python to pseudocode 1.md.
+[X] import SciPy.
+[X] Review algorithm, brainstorm effective TIN generation.
+[X] compare python to pseudocode 1.md.
 [ ] fix code.
 [ ] create schema-compliant tin exporter for LandXML. Make it clean.
 [ ] make considerations around converting from polygons to triangles, as regular LandXML won't have a polygon exporter that works based on points, I think.
@@ -24,3 +24,4 @@
 [ ] 
 [ ] 
 
+# 

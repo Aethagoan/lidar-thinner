@@ -1,5 +1,3 @@
-
-
 spatial partion pass
 
 start at a point, grow outwards trying to find things in the same plane.
