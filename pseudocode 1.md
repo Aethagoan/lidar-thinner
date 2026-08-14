@@ -1,4 +1,10 @@
-Lidar thinner algorithm
+# Stack:
+
+
+
+
+
+## Lidar thinner algorithm
 
 
 all points loaded in object or program like qgis, access comes through this medium
