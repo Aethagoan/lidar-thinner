@@ -3,7 +3,7 @@
 ## integration points
 [X] Numpy: Planes 
 
-[ ] PDAL: heavy point-cloud I/O and filtering
+[X] PDAL: heavy point-cloud I/O and filtering
 
 [ ] SciPy: KD-tree / neighborhood searches (cKDTree?)
 
@@ -11,7 +11,7 @@
 
 ## steps
 
-[ ] integrate PDAL for LAS/LAZ input. (import, ready file for integrated use.)
+[X] integrate PDAL for LAS/LAZ input. (import, ready file for integrated use.)
 [ ] import SciPy.
 [ ] Review algorithm, brainstorm effective TIN generation.
 [ ] compare python to pseudocode 1.md.
