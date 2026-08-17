@@ -6,12 +6,12 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from bucket_handler import *
 
-
+output_path="./bucket_test_output"
 lazpath = "./tests/simple.laz"
 grid = BucketGrid(
     bucket_size=100.0,
     bounds=(get_laz_bounds(lazpath)),
-    directory="buckets",
+    directory=output_path,
 )
 
 for chunk in laz_to_bucket(
@@ -24,7 +24,7 @@ for chunk in laz_to_bucket(
 # Export all bucket contents for inspection
 # ------------------------------------------------------------------
 
-output_path = Path("bucket_dump.txt")
+output_path = Path(output_path + "/bucket_dump.txt")
 
 with output_path.open("w") as f:
     for key in grid.return_all_bucket_keys():

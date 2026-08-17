@@ -25,3 +25,4 @@ venv/
 buckets
 bucket_dump.txt
 simplifier_test_output
+bucket_test_output
