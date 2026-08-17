@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Iterable, Tuple
-
+import laspy
 import numpy as np
 import pdal
 
@@ -357,87 +357,37 @@ def laz_to_bucket(
     laz_path: Path | str,
     *,
     chunk_size: int = CHUNK_SIZE,
-) -> Iterable[np.ndarray]:
-    """Read a LAZ file in chunks and load each chunk into bucket_grid.
-
-    Yields each point chunk after it has been written to the grid.
-    """
-
+):
     path = Path(laz_path)
 
     if not path.is_file():
-        raise FileNotFoundError(f"{path} does not exist")
+        raise FileNotFoundError(path)
 
-    if chunk_size <= 0:
-        raise ValueError("chunk_size must be greater than 0")
+    with laspy.open(path) as reader:
+        header = reader.header
 
-    laz_bounds = get_laz_bounds(path)
-
-    if not bucket_grid.contains_bounds(laz_bounds):
-        raise ValueError(
-            f"LAZ bounds {laz_bounds} do not fit inside "
-            f"BucketGrid bounds {bucket_grid.bounds}"
+        laz_bounds = (
+            float(header.mins[0]),
+            float(header.mins[1]),
+            float(header.maxs[0]),
+            float(header.maxs[1]),
         )
 
-    offset = 0
-
-    while True:
-        pipeline = pdal.Pipeline(
-            json.dumps([
-                {
-                    "type": "readers.las",
-                    "filename": str(path),
-                    "skip": offset,
-                    "count": chunk_size,
-                }
-            ])
-        )
-
-        try:
-            pipeline.execute()
-        except RuntimeError as exc:
-            raise RuntimeError(
-                f"PDAL failed for {path}: {exc}"
-            ) from exc
-
-        arrays = pipeline.arrays
-
-        if not arrays:
-            return
-
-        arr = arrays[0]
-
-        names = arr.dtype.names
-
-        if (
-            names is None
-            or "X" not in names
-            or "Y" not in names
-            or "Z" not in names
-        ):
-            raise RuntimeError(
-                "PDAL output missing X, Y, Z fields"
+        if not bucket_grid.contains_bounds(laz_bounds):
+            raise ValueError(
+                f"LAZ bounds {laz_bounds} do not fit inside "
+                f"BucketGrid bounds {bucket_grid.bounds}"
             )
 
-        points = np.column_stack(
-            (
-                arr["X"],
-                arr["Y"],
-                arr["Z"],
-            )
-        ).astype(
-            np.float64,
-            copy=False,
-        )
+        for chunk in reader.chunk_iterator(chunk_size):
+            points = np.column_stack(
+                (
+                    chunk.x,
+                    chunk.y,
+                    chunk.z,
+                )
+            ).astype(np.float64, copy=False)
 
-        if len(points) == 0:
-            return
+            bucket_grid.add_points(points)
 
-        bucket_grid.add_points(points)
-
-        yield points
-
-        offset += len(points)
-
-        if len(points) < chunk_size:
-            return
+            yield points

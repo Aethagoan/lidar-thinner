@@ -9,7 +9,7 @@ from bucket_handler import *
 
 lazpath = "./tests/simple.laz"
 grid = BucketGrid(
-    bucket_size=1000.0,
+    bucket_size=100.0,
     bounds=(get_laz_bounds(lazpath)),
     directory="buckets",
 )
@@ -18,4 +18,4 @@ for chunk in laz_to_bucket(
     grid,
     lazpath,
 ):
-    print(f"loaded {len(chunk)} points")
+    print(f"\nloaded {len(chunk)} points\n")
