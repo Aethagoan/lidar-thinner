@@ -74,13 +74,12 @@ def run_test(
     )
 
     laz_to_bucket(grid, lazpath)
-
-    before_used = count_used_points(grid)
-
     simplifier = SurfaceSimplifier(
         bucket_grid=grid,
         tolerance=tolerance,
     )
+
+    before_used = count_used_points(grid)
 
     triangles = simplifier.simplify()
 

@@ -110,19 +110,29 @@ class SurfaceSimplifier:
         offset = 0
 
         for key in self.bucket_grid.return_all_bucket_keys():
-            bucket_points = self.bucket_grid.load_bucket(key)
-            count = len(bucket_points)
+            records = self.bucket_grid.load_bucket(key)
+            count = len(records)
 
             if count == 0:
                 self.bucket_indices[key] = np.empty(0, dtype=np.int64)
                 continue
 
+            bucket_points = np.column_stack(
+                (
+                    records["x"],
+                    records["y"],
+                    records["z"],
+                )
+            )
+
             chunks.append(bucket_points)
+
             self.bucket_indices[key] = np.arange(
                 offset,
                 offset + count,
                 dtype=np.int64,
             )
+
             offset += count
 
         if chunks:
@@ -131,23 +141,163 @@ class SurfaceSimplifier:
             self.points = np.empty((0, 3), dtype=np.float64)
 
     def _find_initial_points(self) -> tuple[int, int, int]:
-        """Find south-west, south-east, and north-east seed points."""
-        x = self.points[:, 0]
-        y = self.points[:, 1]
+        """
+        Find the SW, SE, and NE starting points.
 
-        min_y = float(np.min(y))
-        max_y = float(np.max(y))
-        epsilon = max(float(np.ptp(y)) * 1e-10, 1e-9)
+        Start at each corner bucket. If it is empty, search neighboring
+        buckets until a non-empty bucket is found. Then choose the best
+        corner point from that bucket.
+        """
 
-        southern = np.flatnonzero(y <= min_y + epsilon)
-        northern = np.flatnonzero(y >= max_y - epsilon)
+        nx, ny = self.bucket_grid.shape
 
-        if len(southern) < 1 or len(northern) < 1:
-            raise RuntimeError("could not determine initial seed points")
+        x_tolerance = self.bucket_grid.bucket_size * 0.1
+        y_tolerance = self.bucket_grid.bucket_size * 0.1
 
-        sw = int(southern[np.argmin(x[southern])])
-        se = int(southern[np.argmax(x[southern])])
-        ne = int(northern[np.argmax(x[northern])])
+        def find_nonempty_bucket(start_key: BucketKey) -> BucketKey:
+            to_check = deque([start_key])
+            visited = set()
+
+            while to_check:
+                key = to_check.popleft()
+
+                if key in visited:
+                    continue
+
+                visited.add(key)
+
+                indices = self.bucket_indices[key]
+
+                if len(indices) > 0:
+                    return key
+
+                for neighbor in self.bucket_grid.neighbor_buckets(key):
+                    if neighbor not in visited:
+                        to_check.append(neighbor)
+
+            raise RuntimeError("Could not find a non-empty bucket")
+
+        def find_sw(key: BucketKey) -> int:
+            indices = self.bucket_indices[key]
+            best = int(indices[0])
+
+            for raw_idx in indices[1:]:
+                idx = int(raw_idx)
+
+                point = self.points[idx]
+                current = self.points[best]
+
+                if (
+                    self._values_are_similar(
+                        point[0],
+                        current[0],
+                        x_tolerance,
+                    )
+                    and point[1] < current[1]
+                ):
+                    best = idx
+
+                elif (
+                    self._values_are_similar(
+                        point[1],
+                        current[1],
+                        y_tolerance,
+                    )
+                    and point[0] < current[0]
+                ):
+                    best = idx
+
+                elif (
+                    point[0] < current[0]
+                    and point[1] < current[1]
+                ):
+                    best = idx
+
+            return best
+
+        def find_se(key: BucketKey) -> int:
+            indices = self.bucket_indices[key]
+            best = int(indices[0])
+
+            for raw_idx in indices[1:]:
+                idx = int(raw_idx)
+
+                point = self.points[idx]
+                current = self.points[best]
+
+                if (
+                    self._values_are_similar(
+                        point[0],
+                        current[0],
+                        x_tolerance,
+                    )
+                    and point[1] < current[1]
+                ):
+                    best = idx
+
+                elif (
+                    self._values_are_similar(
+                        point[1],
+                        current[1],
+                        y_tolerance,
+                    )
+                    and point[0] > current[0]
+                ):
+                    best = idx
+
+                elif (
+                    point[0] > current[0]
+                    and point[1] < current[1]
+                ):
+                    best = idx
+
+            return best
+
+        def find_ne(key: BucketKey) -> int:
+            indices = self.bucket_indices[key]
+            best = int(indices[0])
+
+            for raw_idx in indices[1:]:
+                idx = int(raw_idx)
+
+                point = self.points[idx]
+                current = self.points[best]
+
+                if (
+                    self._values_are_similar(
+                        point[0],
+                        current[0],
+                        x_tolerance,
+                    )
+                    and point[1] > current[1]
+                ):
+                    best = idx
+
+                elif (
+                    self._values_are_similar(
+                        point[1],
+                        current[1],
+                        y_tolerance,
+                    )
+                    and point[0] > current[0]
+                ):
+                    best = idx
+
+                elif (
+                    point[0] > current[0]
+                    and point[1] > current[1]
+                ):
+                    best = idx
+
+            return best
+
+        sw_bucket = find_nonempty_bucket((0, 0))
+        se_bucket = find_nonempty_bucket((nx - 1, 0))
+        ne_bucket = find_nonempty_bucket((nx - 1, ny - 1))
+
+        sw = find_sw(sw_bucket)
+        se = find_se(se_bucket)
+        ne = find_ne(ne_bucket)
 
         return sw, se, ne
 
@@ -402,3 +552,11 @@ class SurfaceSimplifier:
     @staticmethod
     def _triangle_key(triangle: Triangle) -> tuple[int, int, int]:
         return tuple(sorted(map(int, triangle.indices)))
+
+    @staticmethod
+    def _values_are_similar(
+        a: float,
+        b: float,
+        tolerance: float,
+    ) -> bool:
+        return abs(a - b) <= tolerance

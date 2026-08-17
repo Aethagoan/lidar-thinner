@@ -9,16 +9,11 @@ from bucket_handler import *
 output_path="./bucket_test_output"
 lazpath = "./tests/simple.laz"
 grid = BucketGrid(
-    bucket_size=100.0,
     bounds=(get_laz_bounds(lazpath)),
     directory=output_path,
 )
 
-for chunk in laz_to_bucket(
-    grid,
-    lazpath,
-):
-    print(f"\nloaded {len(chunk)} points\n")
+laz_to_bucket(grid, lazpath)
 
 # ------------------------------------------------------------------
 # Export all bucket contents for inspection

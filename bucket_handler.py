@@ -626,7 +626,7 @@ def laz_to_bucket(
     laz_path: Path | str,
     *,
     chunk_size: int = CHUNK_SIZE,
-):
+) -> None:
     path = Path(laz_path)
 
     if not path.is_file():
@@ -658,5 +658,3 @@ def laz_to_bucket(
             ).astype(np.float64, copy=False)
 
             bucket_grid.add_points(points)
-
-            yield points
