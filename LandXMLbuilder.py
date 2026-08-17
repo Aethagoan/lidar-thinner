@@ -2,7 +2,7 @@ import numpy as np
 from scipy.spatial import Delaunay
 
 
-def build_tin(points, **kwargs):
+def build_tin(triangles, **kwargs):
     """Return a Delaunay triangulation of *points*.
 
     Parameters

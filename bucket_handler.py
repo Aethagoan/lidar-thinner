@@ -1,27 +1,26 @@
 # bucket_handler.py
 """Utility for managing point buckets and querying bucket overlap.
 
-This module replaces the old ``spatial_hash`` implementation with a
-simple bucket‑based spatial index suitable for the simplified
-``SurfaceSimplifier`` algorithm.
-
-The core class :class:`BucketGrid` stores point indices grouped by 2‑D
-bucket coordinates.  It provides :func:`cell_index` to find the bucket a
-point belongs to and :func:`neighbor_cells` to enumerate a cell and its
-8 immediate neighbours.  The bucket size is the same unit as the point
-coordinates – callers are responsible for converting feet to metres if
-necessary.
+This module replaces the old ``spatial_hash`` implementation and the
+previously separate ``bucket_loader`` module.  It provides a bucket‑based
+spatial index (:class:`BucketGrid`) and the helper functions used by
+``simplifier`` to load LAS/LAZ data in chunks, bucket the points, and
+re‑load them into memory.
 
 Only standard library and NumPy are used.
 """
 
 from __future__ import annotations
 
-import math
+import logging
+import json
+import tempfile
+from pathlib import Path
 from collections import defaultdict
 from typing import Dict, Iterable, List, Tuple
 
 import numpy as np
+import pdal
 
 # ---------------------------------------------------------------------------
 # Types
@@ -48,39 +47,20 @@ class BucketGrid:
         if pts.ndim != 2 or pts.shape[1] != 3:
             raise ValueError("points must be an (N,3) array")
         self.points = pts
-        # Mapping from bucket key to list of point indices.
         self.cells: Dict[BucketKey, List[int]] = defaultdict(list)
         for idx, p in enumerate(pts):
             key = self._bucket_key(p)
             self.cells[key].append(idx)
 
-    # -----------------------------------------------------------------------
-    # Helper methods
-    # -----------------------------------------------------------------------
     def _bucket_key(self, point: np.ndarray) -> BucketKey:
-        """Return the bucket coordinates for *point*.
+        return tuple(np.floor_divide(point[:2], self.bucket_size).astype(int))
 
-        ``np.floor_divide`` is used to avoid floating point rounding
-        issues.  The result is a tuple ``(i, j)``.
-        """
-        coords = np.floor_divide(point[:2], self.bucket_size).astype(int)
-        return tuple(coords)
-
-    # -----------------------------------------------------------------------
     def cell_index(self, point: np.ndarray) -> BucketKey:
-        """Return the bucket key containing *point*.
-        """
         return self._bucket_key(point)
 
-    # -----------------------------------------------------------------------
     def neighbor_cells(self, key: BucketKey) -> List[BucketKey]:
-        """Return *key* and its eight surrounding cells.
-
-        The grid is implicitly infinite; missing cells are omitted from the
-        returned list.
-        """
         i, j = key
-        neighbors = []
+        neighbors: List[BucketKey] = []
         for di in (-1, 0, 1):
             for dj in (-1, 0, 1):
                 nkey = (i + di, j + dj)
@@ -88,41 +68,113 @@ class BucketGrid:
                     neighbors.append(nkey)
         return neighbors
 
-    # -----------------------------------------------------------------------
     def points_in_cell(self, key: BucketKey) -> Iterable[int]:
-        """Yield point indices stored in *key*.
-        """
         return self.cells.get(key, ())
 
-    # -----------------------------------------------------------------------
     def all_cells(self) -> Iterable[BucketKey]:
-        """Yield all bucket keys present in the grid.
-        """
         return self.cells.keys()
 
 # ---------------------------------------------------------------------------
 # Triangle bucket overlap helper
 # ---------------------------------------------------------------------------
-def buckets_for_triangle(p1: np.ndarray, p2: np.ndarray, p3: np.ndarray, bucket_size: float) -> List[BucketKey]:
-    """Return all bucket keys that intersect the triangle defined by *p1*, *p2*, *p3*.
 
-    The function uses the triangle’s axis‑aligned bounding box to determine
-    candidate buckets, then tests whether the triangle’s projected area
-    overlaps the bucket rectangle.  The algorithm is intentionally simple
-    – it is sufficient for the current use‑case and keeps the
-    implementation lightweight.
-    """
-    # Bounding box of the triangle
+def buckets_for_triangle(p1: np.ndarray, p2: np.ndarray, p3: np.ndarray, bucket_size: float) -> List[BucketKey]:
     min_xy = np.minimum(np.minimum(p1[:2], p2[:2]), p3[:2])
     max_xy = np.maximum(np.maximum(p1[:2], p2[:2]), p3[:2])
-    # Bucket indices covering the bbox
     min_key = np.floor_divide(min_xy, bucket_size).astype(int)
     max_key = np.floor_divide(max_xy, bucket_size).astype(int)
     buckets: List[BucketKey] = []
     for i in range(min_key[0], max_key[0] + 1):
         for j in range(min_key[1], max_key[1] + 1):
-            # Quick AABB check – always true for this loop, but kept for clarity
+            # We can do much better than this, please add actual corner-checks for buckets in this list, if any corner of a bucket lands inside the triangle, similar to how we should have point checking, than that bucket is an overlapping bucket.
             buckets.append((i, j))
     return buckets
 
-# End of module
+# ---------------------------------------------------------------------------
+# Bucket file loader (previously bucket_loader)
+# ---------------------------------------------------------------------------
+CHUNK_SIZE: int = 100_000
+_FEET_TO_METRES: float = 0.3048
+
+
+def laz_to_bucket(
+    file_path: str,
+    *,
+    temp_dir: Path | None = None,
+    bucket_size_feet: float = 10.0,
+    chunk_size: int = CHUNK_SIZE,
+):
+    """Load a LAS/LAZ file in chunks and bucket points.
+    Parameters and implementation identical to the previous bucket_loader.
+    """
+    logger = logging.getLogger(__name__)
+    logger.debug("Starting load_and_bucket for %s", file_path)
+    path = Path(file_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"{file_path} does not exist")
+    if temp_dir is None:
+        temp_dir = Path(tempfile.mkdtemp(prefix="laz_bucket_"))
+        logger.debug("Created temporary directory %s", temp_dir)
+    else:
+        temp_dir = Path(temp_dir)
+        temp_dir.mkdir(parents=True, exist_ok=True)
+    bucket_size_m: float = bucket_size_feet * _FEET_TO_METRES
+    bucket_files: Dict[Tuple[int, int], Path] = {}
+    offset = 0
+    while True:
+        pipeline_json = json.dumps(
+            [
+                {
+                    "type": "readers.las",
+                    "filename": str(path),
+                    "skip": offset,
+                    "count": chunk_size,
+                }
+            ]
+        )
+        pipeline = pdal.Pipeline(pipeline_json)
+        try:
+            pipeline.execute()
+        except RuntimeError as exc:
+            raise RuntimeError(f"PDAL failed for {file_path}: {exc}")
+        arrays = pipeline.arrays
+        if not arrays:
+            logger.debug("No more points to read at offset %s", offset)
+            break
+        arr = arrays[0]
+        if "X" not in arr.dtype.names or "Y" not in arr.dtype.names or "Z" not in arr.dtype.names:
+            raise RuntimeError("PDAL output missing X, Y, Z fields")
+        points = np.vstack((arr["X"], arr["Y"], arr["Z"]))\
+            .T
+        indices = np.floor_divide(points[:, :2], bucket_size_m).astype(int)
+        for bucket_idx, bucket_point in zip(indices, points):
+            key = tuple(bucket_idx)
+            file_path = bucket_files.get(key)
+            if file_path is None:
+                file_path = temp_dir / f"bucket_{key[0]}_{key[1]}.bin"
+                bucket_files[key] = file_path
+                file_path.unlink(missing_ok=True)
+            with file_path.open("ab") as f:
+                f.write(bucket_point.tobytes())
+        logger.debug(
+            "Processed %s points from offset %s; buckets %s", len(points), offset, list(bucket_files.keys())[:3]
+        )
+        offset += chunk_size
+        if len(points) < chunk_size:
+            logger.debug("Last chunk read %s points; terminating", len(points))
+            break
+    logger.info("Bucketed points into %s files in %s", len(bucket_files), temp_dir)
+    return bucket_files
+
+
+def bucket_to_memory(bucket_file: Path | str) -> np.ndarray:
+    """Load a previously bucketed binary file into memory."""
+    path = Path(bucket_file)
+    if not path.is_file():
+        raise FileNotFoundError(f"Bucket file {bucket_file} does not exist")
+    data = np.fromfile(path, dtype=np.float64)
+    if data.size % 3 != 0:
+        raise ValueError("Bucket file size is not a multiple of 3 float64 values")
+    return data.reshape((-1, 3))
+
+# End of bucket_handler
