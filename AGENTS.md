@@ -4,7 +4,7 @@
 
 - **Verbose naming**: Use descriptive, underscored identifiers (e.g. `calculate_average_score`). Avoid short or ambiguous names.
 - **Function granularity**: Break logic into small, single‑purpose functions. Each function should perform one clear task.
-- **Docstrings**: Provide a one‑sentence summary followed by a brief *what* and *why* description. Do not write exhaustive tutorials.
+- **Docstrings**: Provide a one‑sentence summary of what the function does, that's all we need.
 - **Comments**: Add inline comments only when the intent is not obvious from the code.
 
 ## 2. Testing & Validation
@@ -43,6 +43,7 @@
 5. **Never accept unvalidated user input**; always perform validation.
 6. **Never modify files outside the designated workspace**.
 7. **Never commit partial or broken changes**; all commits must pass the test suite.
+8. **CWD only**; all changes and written code goes in the CWD (Current Working Directory).
 
 ---
 
@@ -53,7 +54,7 @@ This document must be the single source of truth for all agent implementations. 
 - **Uniform plane triangle count**: For a perfect plane, the mesh should produce 2‑4 triangles per plane. The current algorithm often generates a large number of triangles due to over‑segmentation; adjust the triangle generation logic to merge adjacent coplanar facets.
 - **PDAL import**: Integrate PDAL for reading LAS/LAZ files. Ensure `import pdal` is available and provide a helper that loads a file into a NumPy array. This will replace the manual binary parsing.
 - **Exporting laz files**: Add a function `export_laz(points: np.ndarray, output_path: str)` that writes points to a laz file using PDAL's writer.
-- **KD‑tree structure**: Use `scipy.spatial.KDTree` for spatial queries instead of a custom structure. Create a wrapper that builds the tree from point coordinates and offers `query_radius` functionality.
+- **Uniform Spacial Partitioning**: To work with heavy point files, we have to bucketize the space into many temp files for efficient searching.
 - **Conda environment**: The correct environment is `lidar-thinner-env`. Activate it with `conda activate lidar-thinner-env` before running any scripts. Document this requirement in the README and in the AGENTS.md section.
 
 
