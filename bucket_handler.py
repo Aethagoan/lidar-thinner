@@ -17,7 +17,7 @@ class BucketGrid:
 
     def __init__(
         self,
-        bucket_size: float,
+        bucket_size:float = 100.0,
         bounds: tuple[float, float, float, float],
         directory: Path | str,
     ):
@@ -348,9 +348,7 @@ def _iter_laz_points(
 
         if len(points) < chunk_size:
             return
-# ---------------------------------------------------------------------------
-# Bucketing
-# ---------------------------------------------------------------------------
+
 
 def laz_to_bucket(
     bucket_grid: BucketGrid,
