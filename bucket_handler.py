@@ -11,8 +11,6 @@ import pdal
 BucketKey = Tuple[int, int]
 
 CHUNK_SIZE = 100_000
-_FEET_TO_METRES = 0.3048
-
 
 class BucketGrid:
     """Disk-backed 2-D bucket grid for 3-D points."""
@@ -275,7 +273,7 @@ def get_laz_bounds(
             f"PDAL failed while reading bounds from {path}: {exc}"
         ) from exc
 
-    metadata = json.loads(pipeline.metadata)
+    metadata = pipeline.metadata
     metadata = metadata["metadata"]["readers.las"]
 
     return (

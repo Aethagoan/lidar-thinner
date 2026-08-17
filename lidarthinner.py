@@ -68,16 +68,93 @@ if __name__ == "__main__":
 
 
 """
-    lazpath = ""
-    grid = BucketGrid(
-    bucket_size=10.0 * _FEET_TO_METRES,
-    bounds=(get_laz_bounds(lazpath)),
-    directory="buckets",
-    )
+    def laz_to_bucket(
+    bucket_grid: BucketGrid,
+    laz_path: Path | str,
+    *,
+    chunk_size: int = CHUNK_SIZE,
+) -> Iterable[np.ndarray]:
+    """Read a LAZ file in chunks and load each chunk into bucket_grid.
 
-    for chunk in laz_to_bucket(
-        grid,
-        lazpath,
-    ):
-        print(f"loaded {len(chunk)} points")
+    Yields each point chunk after it has been written to the grid.
+    """
+
+    path = Path(laz_path)
+
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} does not exist")
+
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be greater than 0")
+
+    laz_bounds = get_laz_bounds(path)
+
+    if not bucket_grid.contains_bounds(laz_bounds):
+        raise ValueError(
+            f"LAZ bounds {laz_bounds} do not fit inside "
+            f"BucketGrid bounds {bucket_grid.bounds}"
+        )
+
+    offset = 0
+
+    while True:
+        pipeline = pdal.Pipeline(
+            json.dumps([
+                {
+                    "type": "readers.las",
+                    "filename": str(path),
+                    "skip": offset,
+                    "count": chunk_size,
+                }
+            ])
+        )
+
+        try:
+            pipeline.execute()
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"PDAL failed for {path}: {exc}"
+            ) from exc
+
+        arrays = pipeline.arrays
+
+        if not arrays:
+            return
+
+        arr = arrays[0]
+
+        names = arr.dtype.names
+
+        if (
+            names is None
+            or "X" not in names
+            or "Y" not in names
+            or "Z" not in names
+        ):
+            raise RuntimeError(
+                "PDAL output missing X, Y, Z fields"
+            )
+
+        points = np.column_stack(
+            (
+                arr["X"],
+                arr["Y"],
+                arr["Z"],
+            )
+        ).astype(
+            np.float64,
+            copy=False,
+        )
+
+        if len(points) == 0:
+            return
+
+        bucket_grid.add_points(points)
+
+        yield points
+
+        offset += len(points)
+
+        if len(points) < chunk_size:
+            return
         """

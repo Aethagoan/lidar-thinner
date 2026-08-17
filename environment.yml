@@ -32,6 +32,7 @@ dependencies:
   - ceres-solver=2.2.0=cpugplh3250042_211
   - cpd=0.5.5=h434a139_2
   - cyrus-sasl=2.1.28=hac629b4_1
+  - docutils=0.23=pyhcf101f3_0
   - draco=1.5.7=h171cf75_1
   - eigen=5.0.1=hc65338a_0
   - eigen-abi=5.0.1.80=hf414acd_0
@@ -49,6 +50,8 @@ dependencies:
   - json-c=0.18=h6688a6e_0
   - keyutils=1.6.3=hb9d3cd8_0
   - krb5=1.22.2=hbde042b_1
+  - laspy=2.7.0=np2py314hf4b6e6c_1
+  - lazrs-python=0.8.2=py314h2e6c369_0
   - ld_impl_linux-64=2.46.1=default_hbd61a6d_102
   - lerc=4.2.0=hdb68285_0
   - libabseil=20260526.0=cxx17_h7b12aa8_1
@@ -159,8 +162,10 @@ dependencies:
   - libzlib=1.3.2=h25fd6f3_3
   - lz4-c=1.10.0=h5888daf_1
   - lzo=2.10=h280c20c_1002
+  - m2r2=0.3.4=pyhd8ed1ab_0
   - metis=5.1.0=hd0bcaf9_1007
   - minizip=4.2.2=hb71707f_0
+  - mistune=0.8.4=pyh1a96a4e_1006
   - mpfr=4.2.2=he0a73b1_0
   - mpi=1.0.1=openmpi
   - muparser=2.3.5=h5888daf_0

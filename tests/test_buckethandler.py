@@ -1,8 +1,15 @@
-import BucketGrid
+from pathlib import Path
+import sys
 
-lazpath = "./simple.laz"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from bucket_handler import *
+
+
+lazpath = "./tests/simple.laz"
 grid = BucketGrid(
-    bucket_size=10.0 * _FEET_TO_METRES,
+    bucket_size=1000.0,
     bounds=(get_laz_bounds(lazpath)),
     directory="buckets",
 )
