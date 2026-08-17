@@ -6,7 +6,7 @@ from typing import Iterable, Tuple
 import laspy
 import numpy as np
 import pdal
-
+from triangle import Triangle
 
 BucketKey = Tuple[int, int]
 
@@ -246,6 +246,183 @@ class BucketGrid:
             for j in range(self.ny):
                 yield i, j
 
+        def get_bucket_bounds(
+        self,
+        key: BucketKey,
+    ) -> tuple[float, float, float, float]:
+        """Return the XY bounds of a bucket as (min_x, min_y, max_x, max_y)."""
+
+        if not self.is_valid_bucket(key):
+            raise ValueError(f"invalid bucket key: {key}")
+
+        i, j = key
+
+        min_x = self.min_x + i * self.bucket_size
+        min_y = self.min_y + j * self.bucket_size
+
+        max_x = min(
+            min_x + self.bucket_size,
+            self.max_x,
+        )
+        max_y = min(
+            min_y + self.bucket_size,
+            self.max_y,
+        )
+
+        return min_x, min_y, max_x, max_y
+
+    def get_bucket_keys_for_triangle(
+        self,
+        inputtriangle:Triangle,
+    ) -> list[BucketKey]:
+        """
+        Return all bucket keys whose XY bounds intersect the triangle.
+
+        The Z coordinates of the triangle vertices are ignored because
+        BucketGrid is a 2-D spatial grid.
+
+        Each point must contain at least (x, y, z).
+        """
+
+        triangle = np.asarray(
+            inputtriangle.vertices,
+            dtype=np.float64,
+        )
+
+        if triangle.shape != (3, 3):
+            raise ValueError(
+                "triangle vertices must each have shape (3,)"
+            )
+
+        xy = triangle[:, :2]
+
+        tri_min_x = float(np.min(xy[:, 0]))
+        tri_min_y = float(np.min(xy[:, 1]))
+        tri_max_x = float(np.max(xy[:, 0]))
+        tri_max_y = float(np.max(xy[:, 1]))
+
+        # Triangle must at least overlap the grid.
+        if (
+            tri_max_x < self.min_x
+            or tri_min_x > self.max_x
+            or tri_max_y < self.min_y
+            or tri_min_y > self.max_y
+        ):
+            return []
+
+        # Clamp the triangle bounding box to the grid.
+        tri_min_x = max(tri_min_x, self.min_x)
+        tri_min_y = max(tri_min_y, self.min_y)
+        tri_max_x = min(tri_max_x, self.max_x)
+        tri_max_y = min(tri_max_y, self.max_y)
+
+        min_i = int(
+            np.floor(
+                (tri_min_x - self.min_x)
+                / self.bucket_size
+            )
+        )
+        min_j = int(
+            np.floor(
+                (tri_min_y - self.min_y)
+                / self.bucket_size
+            )
+        )
+        max_i = int(
+            np.floor(
+                (tri_max_x - self.min_x)
+                / self.bucket_size
+            )
+        )
+        max_j = int(
+            np.floor(
+                (tri_max_y - self.min_y)
+                / self.bucket_size
+            )
+        )
+
+        # Handle coordinates exactly on the maximum grid boundary.
+        min_i = np.clip(min_i, 0, self.nx - 1)
+        min_j = np.clip(min_j, 0, self.ny - 1)
+        max_i = np.clip(max_i, 0, self.nx - 1)
+        max_j = np.clip(max_j, 0, self.ny - 1)
+
+        result: list[BucketKey] = []
+
+        for i in range(min_i, max_i + 1):
+            for j in range(min_j, max_j + 1):
+                key = (i, j)
+
+                if self._triangle_intersects_bucket(
+                    xy,
+                    key,
+                ):
+                    result.append(key)
+
+        return result
+
+    def _triangle_intersects_bucket(
+        self,
+        triangle: np.ndarray,
+        key: BucketKey,
+    ) -> bool:
+        """
+        Test whether a 2-D triangle intersects a bucket rectangle.
+
+        Uses the Separating Axis Theorem (SAT). Touching an edge or
+        corner counts as intersection.
+        """
+
+        min_x, min_y, max_x, max_y = self.get_bucket_bounds(key)
+
+        rectangle = np.array(
+            [
+                [min_x, min_y],
+                [max_x, min_y],
+                [max_x, max_y],
+                [min_x, max_y],
+            ],
+            dtype=np.float64,
+        )
+
+        # Rectangle normals plus normals of triangle edges.
+        axes = [
+            np.array([1.0, 0.0]),
+            np.array([0.0, 1.0]),
+        ]
+
+        for k in range(3):
+            edge = (
+                triangle[(k + 1) % 3]
+                - triangle[k]
+            )
+
+            # Perpendicular to triangle edge.
+            axis = np.array(
+                [-edge[1], edge[0]],
+                dtype=np.float64,
+            )
+
+            # Degenerate edge: no useful separating axis.
+            if np.any(axis):
+                axes.append(axis)
+
+        for axis in axes:
+            triangle_projection = triangle @ axis
+            rectangle_projection = rectangle @ axis
+
+            tri_min = np.min(triangle_projection)
+            tri_max = np.max(triangle_projection)
+
+            rect_min = np.min(rectangle_projection)
+            rect_max = np.max(rectangle_projection)
+
+            # Strict separation means no overlap.
+            # Equality counts as touching/intersection.
+            if tri_max < rect_min or rect_max < tri_min:
+                return False
+
+        return True
 
 # ---------------------------------------------------------------------------
 # LAS/LAZ helpers
