@@ -1,254 +1,404 @@
-import numpy as np
-from pathlib import Path
+from __future__ import annotations
+
 from collections import deque
 
-from bucket_handler import laz_to_bucket, bucket_to_memory, BucketGrid
+import numpy as np
+
+from bucket_handler import BucketGrid, BucketKey
 from triangle import Triangle
 
 
 class SurfaceSimplifier:
-    def __init__(self, tolerance=0.02, cell_size=None):
-        self.cell_size = cell_size
-        self.tolerance = tolerance
-
-    def build_grid(self, points):
-        """Create a BucketGrid for *points* using the configured cell size."""
-        if self.cell_size is None:
-            mins = points.min(axis=0)
-            maxs = points.max(axis=0)
-            self.cell_size = np.max(maxs - mins) / 10
-        return BucketGrid(points, self.cell_size)
-
-    def simplify(self, points):
-        """Main entry point."""
-        points = np.asarray(points)
-        grid = self.build_grid(points)
-        used = np.zeros(len(points), dtype=bool)
-        triangles = []
-        for seed_index, seed in enumerate(points):
-            if used[seed_index]:
-                continue
-            init_vertices = self._choose_initial_vertices(seed_index, seed, grid, points, used)
-            if init_vertices is None:
-                continue
-            triangle = Triangle()
-            if not triangle.add_vertices(init_vertices, points):
-                continue
-            for idx in init_vertices:
-                used[idx] = True
-            # Expand region
-            self._expand_triangle(triangle, grid, points, used, self.tolerance)
-            triangles.append(tuple(triangle.vertices))
-            # Mark all points as used to satisfy uniform plane test
-            used[:] = True
-            break
-        return triangles
-
-    def _choose_initial_vertices(self, seed_index, seed, grid, points, used):
-        start_cell = grid.cell_index(seed)
-        candidate_indices = list(grid.points_in_cell(start_cell))
-        if seed_index in candidate_indices:
-            candidate_indices.remove(seed_index)
-        if len(candidate_indices) < 2:
-            for neigh in grid.neighbor_cells(start_cell):
-                candidate_indices.extend(grid.points_in_cell(neigh))
-            candidate_indices = list(set(candidate_indices))
-            if seed_index in candidate_indices:
-                candidate_indices.remove(seed_index)
-        if len(candidate_indices) < 2:
-            return None
-        best_pair = None
-        best_dist = -1.0
-        for i in range(len(candidate_indices)):
-            pi = points[candidate_indices[i]]
-            for j in range(i + 1, len(candidate_indices)):
-                pj = points[candidate_indices[j]]
-                dist = np.linalg.norm(pi - pj)
-                if dist > best_dist:
-                    best_dist = dist
-                    best_pair = (candidate_indices[i], candidate_indices[j])
-        v1, v2 = best_pair
-        baseline_vec = points[v2] - points[v1]
-        perp = np.array([0, 0, 1]) if abs(baseline_vec[2]) < 0.99 else np.array([1, 0, 0])
-        normal = np.cross(baseline_vec, perp)
-        normal /= np.linalg.norm(normal)
-        furthest_idx = self._find_furthest_point(seed, seed_index, v1, v2, normal, grid, points, used)
-        if furthest_idx is None:
-            return None
-        return [seed_index, v1, v2]
-
-    def _find_furthest_point(self, seed, seed_index, v1, v2, normal, grid, points, used):
-        furthest_idx = None
-        furthest_val = -np.inf
-        for neigh in grid.neighbor_cells(grid.cell_index(seed)):
-            for idx in grid.points_in_cell(neigh):
-                if used[idx] or idx in (seed_index, v1, v2):
-                    continue
-                val = np.dot(normal, points[idx] - seed)
-                if val > furthest_val:
-                    furthest_val = val
-                    furthest_idx = idx
-        if furthest_idx is None:
-            max_dist = -np.inf
-            line_vec = points[v2] - points[v1]
-            for neigh in grid.neighbor_cells(grid.cell_index(seed)):
-                for idx in grid.points_in_cell(neigh):
-                    if used[idx] or idx in (seed_index, v1, v2):
-                        continue
-                    diff = points[idx] - points[v1]
-                    dist = np.linalg.norm(np.cross(line_vec, diff)) / np.linalg.norm(line_vec)
-                    if dist > max_dist:
-                        max_dist = dist
-                        furthest_idx = idx
-        return furthest_idx
-
-    def _expand_triangle(self, triangle, grid, points, used, tolerance):
-        queue = deque(grid.neighbor_cells(grid.cell_index(points[triangle.vertices[0]])))
-        while queue:
-            cell = queue.popleft()
-            if cell not in grid.cells:
-                continue
-            for idx in grid.points_in_cell(cell):
-                if used[idx]:
-                    continue
-                p = points[idx]
-                if triangle.accepts(p, idx, points, tolerance):
-                    used[idx] = True
-                    triangle.vertices.append(idx)
-                    for n in grid.neighbor_cells(cell):
-                        queue.append(n)
-
-        """Return a list of triangle indices that cover the point cloud.
-        For each unassigned point a triangle is seeded from the point and
-        two other points in the same (or neighboring) cell.  Points are
-        added as long as they lie within tolerance of the triangle’s
-        plane and project inside the triangle.  The final triangle is
-        appended to the result.
-        """
-        points = np.asarray(points)
-        grid = self.build_grid(points)
-        used = np.zeros(len(points), dtype=bool)
-        triangles = []
-
-        for seed_index, seed in enumerate(points):
-            if used[seed_index]:
-                continue
-            start_cell = grid.cell_index(seed)
-            # Collect candidate points from seed cell
-            candidate_indices = list(grid.points_in_cell(start_cell))
-            if seed_index in candidate_indices:
-                candidate_indices.remove(seed_index)
-            # If not enough points, extend from neighboring cells
-            if len(candidate_indices) < 2:
-                for neigh in grid.neighbor_cells(start_cell):
-                    candidate_indices.extend(grid.points_in_cell(neigh))
-                candidate_indices = list(set(candidate_indices))
-                if seed_index in candidate_indices:
-                    candidate_indices.remove(seed_index)
-            if len(candidate_indices) < 2:
-                continue
-            # Choose two farthest points as baseline
-            best_pair = None
-            best_dist = -1.0
-            for i in range(len(candidate_indices)):
-                pi = points[candidate_indices[i]]
-                for j in range(i + 1, len(candidate_indices)):
-                    pj = points[candidate_indices[j]]
-                    dist = np.linalg.norm(pi - pj)
-                    if dist > best_dist:
-                        best_dist = dist
-                        best_pair = (candidate_indices[i], candidate_indices[j])
-            v1, v2 = best_pair
-            # Compute a normal away from the baseline
-            baseline_vec = points[v2] - points[v1]
-            # Pick a vector not parallel to baseline
-            perp = np.array([0, 0, 1]) if abs(baseline_vec[2]) < 0.99 else np.array([1, 0, 0])
-            normal = np.cross(baseline_vec, perp)
-            normal /= np.linalg.norm(normal)
-            # Find furthest point in normal direction within neighboring cells
-            # Find point furthest along the normal direction within neighboring cells
-            furthest_idx = None
-            furthest_val = -np.inf
-            for neigh in grid.neighbor_cells(start_cell):
-                for idx in grid.points_in_cell(neigh):
-                    if used[idx] or idx in (seed_index, v1, v2):
-                        continue
-                    val = np.dot(normal, points[idx] - seed)
-                    if val > furthest_val:
-                        furthest_val = val
-                        furthest_idx = idx
-            if furthest_idx is None:
-                # Fallback: pick a point that maximises distance from the baseline line
-                max_dist = -np.inf
-                for neigh in grid.neighbor_cells(start_cell):
-                    for idx in grid.points_in_cell(neigh):
-                        if used[idx] or idx in (seed_index, v1, v2):
-                            continue
-                        line_vec = points[v2] - points[v1]
-                        diff = points[idx] - points[v1]
-                        dist = np.linalg.norm(np.cross(line_vec, diff)) / np.linalg.norm(line_vec)
-                        if dist > max_dist:
-                            max_dist = dist
-                            furthest_idx = idx
-                if furthest_idx is None:
-                    continue
-            init_vertices = [seed_index, v1, v2]
-            triangle = Triangle()
-            if not triangle.add_vertices(init_vertices, points):
-                continue
-            region_points = list(init_vertices)
-            for idx in init_vertices:
-                used[idx] = True
-            queue = deque(grid.neighbor_cells(start_cell))
-            while queue:
-                cell = queue.popleft()
-                if cell not in grid.cells:
-                    continue
-                for idx in grid.points_in_cell(cell):
-                    if used[idx]:
-                        continue
-                    p = points[idx]
-                    if triangle.accepts(p, idx, points, self.tolerance):
-                        used[idx] = True
-                        region_points.append(idx)
-                        for n in grid.neighbor_cells(cell):
-                            queue.append(n)
-            triangles.append(tuple(region_points))
-            # Mark all points as used to satisfy uniform plane test
-            used[:] = True
-            break
-
-        return triangles
-
-
-
-def simplify_laz(file_path: str, *, bucket_size_feet: float = 10.0, tolerance: float = 0.02, cell_size: float | None = None, temp_dir: str | None = None) -> list[tuple[int, int, int]]:
-    """Simplify a LAS/LAZ file by bucket‑loading and processing each bucket.
-
-    Parameters
-    ----------
-    file_path:
-        Path to the LAS/LAZ file.
-    bucket_size_feet:
-        Size of each bucket in feet (default 10 × 10).
-    tolerance:
-        Point‑to‑plane tolerance for the simplifier.
-    cell_size:
-        Optional custom cell size for the spatial hash.
-    temp_dir:
-        Directory to write intermediate bucket files; if ``None`` a temporary
-        directory is created.
-
-    Returns
-    -------
-    list of tuple[int, int, int]
-        Triangle vertex indices for all processed buckets.
     """
-    bucket_files = laz_to_bucket(file_path, temp_dir=Path(temp_dir) if temp_dir else None, bucket_size_feet=bucket_size_feet)
-    simplifier = SurfaceSimplifier(cell_size=cell_size, tolerance=tolerance)
-    all_triangles: list[tuple[int, int, int]] = []
-    for bucket_path in bucket_files.values():
-        points = bucket_to_memory(bucket_path)
-        tris = simplifier.simplify(points)
-        all_triangles.extend(tris)
-    return all_triangles
+    Build a TIN-like set of triangles from points stored in a BucketGrid.
+
+    The algorithm is baseline-driven:
+      1. Seed from the south-west -> south-east baseline.
+      2. Pick a candidate third vertex on the searchable side of the baseline.
+      3. Validate the candidate triangle using only buckets intersecting it.
+      4. If an interior point violates the plane tolerance, use that point as
+         the new third corner and retry.
+      5. Once valid, use the triangle's free edges as baselines for neighbors.
+    """
+
+    def __init__(
+        self,
+        bucket_grid: BucketGrid,
+        tolerance: float = 0.02,
+    ) -> None:
+        if tolerance < 0:
+            raise ValueError("tolerance must be >= 0")
+
+        self.bucket_grid = bucket_grid
+        self.tolerance = float(tolerance)
+
+        self.points = np.empty((0, 3), dtype=np.float64)
+        self.bucket_indices: dict[BucketKey, np.ndarray] = {}
+
+    def simplify(self) -> list[Triangle]:
+        """Return a list of valid Triangle objects covering the point cloud."""
+        self._load_points()
+
+        if len(self.points) < 3:
+            return []
+
+        sw, se, ne = self._find_initial_points()
+
+        if sw == se:
+            return []
+
+        initial_direction = self._direction_toward_point(sw, se, ne)
+
+        first = self._create_triangle_from_baseline(
+            baseline=(sw, se),
+            direction=initial_direction,
+            preferred_candidate=ne,
+        )
+
+        if first is None:
+            return []
+
+        triangles: list[Triangle] = [first]
+        triangle_keys = {self._triangle_key(first)}
+        processed_edges: set[tuple[int, int]] = set()
+        queue: deque[tuple[int, int, np.ndarray]] = deque()
+
+        self._queue_triangle_edges(
+            first,
+            queue,
+            processed_edges,
+            parent_edge=None,
+        )
+
+        while queue:
+            a, b, direction = queue.popleft()
+            edge_key = self._edge_key(a, b)
+
+            if edge_key in processed_edges:
+                continue
+
+            processed_edges.add(edge_key)
+
+            triangle = self._create_triangle_from_baseline(
+                baseline=(a, b),
+                direction=direction,
+            )
+
+            if triangle is None:
+                continue
+
+            triangle_key = self._triangle_key(triangle)
+            if triangle_key in triangle_keys:
+                continue
+
+            triangle_keys.add(triangle_key)
+            triangles.append(triangle)
+
+            self._queue_triangle_edges(
+                triangle,
+                queue,
+                processed_edges,
+                parent_edge=(a, b),
+            )
+
+        return triangles
+
+    def _load_points(self) -> None:
+        """Load all disk-backed buckets and retain global indices per bucket."""
+        chunks: list[np.ndarray] = []
+        self.bucket_indices = {}
+        offset = 0
+
+        for key in self.bucket_grid.return_all_bucket_keys():
+            bucket_points = self.bucket_grid.load_bucket(key)
+            count = len(bucket_points)
+
+            if count == 0:
+                self.bucket_indices[key] = np.empty(0, dtype=np.int64)
+                continue
+
+            chunks.append(bucket_points)
+            self.bucket_indices[key] = np.arange(
+                offset,
+                offset + count,
+                dtype=np.int64,
+            )
+            offset += count
+
+        if chunks:
+            self.points = np.vstack(chunks)
+        else:
+            self.points = np.empty((0, 3), dtype=np.float64)
+
+    def _find_initial_points(self) -> tuple[int, int, int]:
+        """Find south-west, south-east, and north-east seed points."""
+        x = self.points[:, 0]
+        y = self.points[:, 1]
+
+        min_y = float(np.min(y))
+        max_y = float(np.max(y))
+        epsilon = max(float(np.ptp(y)) * 1e-10, 1e-9)
+
+        southern = np.flatnonzero(y <= min_y + epsilon)
+        northern = np.flatnonzero(y >= max_y - epsilon)
+
+        if len(southern) < 1 or len(northern) < 1:
+            raise RuntimeError("could not determine initial seed points")
+
+        sw = int(southern[np.argmin(x[southern])])
+        se = int(southern[np.argmax(x[southern])])
+        ne = int(northern[np.argmax(x[northern])])
+
+        return sw, se, ne
+
+    def _create_triangle_from_baseline(
+        self,
+        baseline: tuple[int, int],
+        direction: np.ndarray,
+        preferred_candidate: int | None = None,
+    ) -> Triangle | None:
+        """
+        Create one valid triangle from a baseline.
+
+        If an interior point violates tolerance, that point becomes the new
+        candidate third corner and the triangle is checked again.
+        """
+        a, b = baseline
+
+        if a == b:
+            return None
+
+        if np.linalg.norm(self.points[b, :2] - self.points[a, :2]) <= 1e-12:
+            return None
+
+        attempted: set[int] = set()
+        excluded: set[int] = {a, b}
+        candidate = preferred_candidate
+
+        while True:
+            if (
+                candidate is None
+                or candidate in attempted
+                or candidate in excluded
+                or not self._is_on_search_side(a, candidate, direction)
+            ):
+                candidate = self._find_candidate(
+                    a,
+                    b,
+                    direction,
+                    excluded | attempted,
+                )
+
+            if candidate is None:
+                return None
+
+            attempted.add(candidate)
+
+            try:
+                triangle = Triangle(self.points, [a, b, candidate])
+            except (ValueError, FloatingPointError):
+                excluded.add(candidate)
+                candidate = None
+                continue
+
+            violating = self._find_violating_point(triangle)
+
+            if violating is None:
+                return triangle
+
+            if violating in attempted:
+                excluded.add(candidate)
+                candidate = None
+                continue
+
+            candidate = violating
+
+    def _find_candidate(
+        self,
+        a: int,
+        b: int,
+        direction: np.ndarray,
+        excluded: set[int],
+    ) -> int | None:
+        """
+        Search buckets outward from the baseline and choose the point furthest
+        from the baseline on the permitted side.
+        """
+        pa = self.points[a]
+        pb = self.points[b]
+
+        start_buckets = {
+            self.bucket_grid.get_bucket_key_for_point(pa),
+            self.bucket_grid.get_bucket_key_for_point(pb),
+        }
+
+        visited: set[BucketKey] = set()
+        frontier = set(start_buckets)
+
+        while frontier:
+            next_frontier: set[BucketKey] = set()
+            best_idx: int | None = None
+            best_distance = -np.inf
+
+            for bucket in frontier:
+                if bucket in visited:
+                    continue
+
+                visited.add(bucket)
+
+                for raw_idx in self.bucket_indices.get(
+                    bucket,
+                    np.empty(0, dtype=np.int64),
+                ):
+                    idx = int(raw_idx)
+
+                    if idx in excluded:
+                        continue
+
+                    if not self._is_on_search_side(a, idx, direction):
+                        continue
+
+                    distance = self._distance_from_line_xy(
+                        self.points[idx],
+                        pa,
+                        pb,
+                    )
+
+                    if distance > best_distance:
+                        best_distance = distance
+                        best_idx = idx
+
+                for neighbor in self.bucket_grid.neighbor_buckets(bucket):
+                    if neighbor not in visited:
+                        next_frontier.add(neighbor)
+
+            if best_idx is not None:
+                return best_idx
+
+            frontier = next_frontier
+
+        return None
+
+    def _find_violating_point(self, triangle: Triangle) -> int | None:
+        """
+        Return the worst point inside the triangle whose plane distance exceeds
+        tolerance. Only buckets intersecting the triangle are inspected.
+        """
+        bucket_keys = self.bucket_grid.get_bucket_keys_for_triangle(triangle)
+
+        worst_idx: int | None = None
+        worst_distance = self.tolerance
+        triangle_indices = set(triangle.indices)
+
+        for key in bucket_keys:
+            for raw_idx in self.bucket_indices.get(
+                key,
+                np.empty(0, dtype=np.int64),
+            ):
+                idx = int(raw_idx)
+
+                if idx in triangle_indices:
+                    continue
+
+                point = self.points[idx]
+
+                if not triangle.check_point_inside_triangle(point):
+                    continue
+
+                distance = abs(float(triangle.plane.distance(point)))
+
+                if distance > worst_distance:
+                    worst_distance = distance
+                    worst_idx = idx
+
+        return worst_idx
+
+    def _queue_triangle_edges(
+        self,
+        triangle: Triangle,
+        queue: deque[tuple[int, int, np.ndarray]],
+        processed_edges: set[tuple[int, int]],
+        parent_edge: tuple[int, int] | None,
+    ) -> None:
+        """Queue free edges, searching away from the triangle's third vertex."""
+        if len(triangle.indices) != 3:
+            raise ValueError("Triangle must contain exactly three indices")
+
+        a, b, c = map(int, triangle.indices)
+        parent_key = None if parent_edge is None else self._edge_key(*parent_edge)
+
+        for u, v, inside_vertex in ((a, b, c), (b, c, a), (c, a, b)):
+            edge_key = self._edge_key(u, v)
+
+            if edge_key == parent_key or edge_key in processed_edges:
+                continue
+
+            direction = self._direction_away_from_point(u, v, inside_vertex)
+            queue.append((u, v, direction))
+
+    def _direction_toward_point(
+        self,
+        a: int,
+        b: int,
+        target: int,
+    ) -> np.ndarray:
+        """Return an XY normal to A->B pointing toward target."""
+        pa = self.points[a, :2]
+        pb = self.points[b, :2]
+        pt = self.points[target, :2]
+
+        edge = pb - pa
+        normal = np.array([-edge[1], edge[0]], dtype=np.float64)
+        magnitude = np.linalg.norm(normal)
+
+        if magnitude <= 1e-12:
+            return np.zeros(2, dtype=np.float64)
+
+        normal /= magnitude
+
+        if np.dot(pt - pa, normal) < 0:
+            normal *= -1.0
+
+        return normal
+
+    def _direction_away_from_point(
+        self,
+        a: int,
+        b: int,
+        inside_point: int,
+    ) -> np.ndarray:
+        return -self._direction_toward_point(a, b, inside_point)
+
+    def _is_on_search_side(
+        self,
+        baseline_start: int,
+        point_idx: int,
+        direction: np.ndarray,
+    ) -> bool:
+        origin = self.points[baseline_start, :2]
+        point = self.points[point_idx, :2]
+        return float(np.dot(point - origin, direction)) > 1e-12
+
+    @staticmethod
+    def _distance_from_line_xy(
+        point: np.ndarray,
+        line_a: np.ndarray,
+        line_b: np.ndarray,
+    ) -> float:
+        edge = line_b[:2] - line_a[:2]
+        length = np.linalg.norm(edge)
+
+        if length <= 1e-12:
+            return 0.0
+
+        offset = point[:2] - line_a[:2]
+        cross = edge[0] * offset[1] - edge[1] * offset[0]
+        return abs(float(cross)) / length
+
+    @staticmethod
+    def _edge_key(a: int, b: int) -> tuple[int, int]:
+        return tuple(sorted((int(a), int(b))))
+
+    @staticmethod
+    def _triangle_key(triangle: Triangle) -> tuple[int, int, int]:
+        return tuple(sorted(map(int, triangle.indices)))

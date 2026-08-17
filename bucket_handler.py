@@ -9,6 +9,12 @@ import pdal
 from triangle import Triangle
 
 BucketKey = Tuple[int, int]
+POINT_DTYPE = np.dtype([
+    ("x", np.float64),
+    ("y", np.float64),
+    ("z", np.float64),
+    ("used", np.uint8),
+])
 
 CHUNK_SIZE = 100_000
 
@@ -17,9 +23,9 @@ class BucketGrid:
 
     def __init__(
         self,
-        bucket_size:float = 100.0,
         bounds: tuple[float, float, float, float],
         directory: Path | str,
+        bucket_size:float = 100.0,
     ):
         if bucket_size <= 0:
             raise ValueError("bucket_size must be greater than 0")
@@ -91,6 +97,7 @@ class BucketGrid:
         self,
         point: np.ndarray,
     ) -> BucketKey:
+        """Function for getting the bucket a point should go into"""
         x = float(point[0])
         y = float(point[1])
 
@@ -159,19 +166,25 @@ class BucketGrid:
         self,
         points: np.ndarray,
     ) -> None:
-        """Write an Nx3 batch into the appropriate bucket files."""
+        """Write Nx3 points into bucket files with a persistent used flag."""
 
-        points = np.asarray(points, dtype=np.float64)
+        points = np.asarray(
+            points,
+            dtype=np.float64,
+        )
 
         if points.ndim != 2 or points.shape[1] != 3:
-            raise ValueError("points must have shape (N, 3)")
+            raise ValueError(
+                "points must have shape (N, 3)"
+            )
 
         if len(points) == 0:
             return
 
-        keys = self.get_bucket_keys_for_points(points)
+        keys = self.get_bucket_keys_for_points(
+            points
+        )
 
-        # Sort by bucket so each file is opened once per batch.
         order = np.lexsort(
             (
                 keys[:, 1],
@@ -188,11 +201,17 @@ class BucketGrid:
         )
 
         starts = np.concatenate(
-            ([0], np.flatnonzero(changed) + 1)
+            (
+                [0],
+                np.flatnonzero(changed) + 1,
+            )
         )
 
         ends = np.concatenate(
-            (starts[1:], [len(points)])
+            (
+                starts[1:],
+                [len(points)],
+            )
         )
 
         for start, end in zip(starts, ends):
@@ -201,27 +220,102 @@ class BucketGrid:
                 int(keys[start, 1]),
             )
 
+            bucket_points = points[start:end]
+
+            records = np.empty(
+                len(bucket_points),
+                dtype=POINT_DTYPE,
+            )
+
+            records["x"] = bucket_points[:, 0]
+            records["y"] = bucket_points[:, 1]
+            records["z"] = bucket_points[:, 2]
+
+            # New points begin unused.
+            records["used"] = 0
+
             with self.bucket_path(key).open("ab") as f:
-                points[start:end].tofile(f)
+                records.tofile(f)
+
+    def set_point_used(
+        self,
+        key: BucketKey,
+        point_index: int,
+        used: bool = True,
+    ) -> None:
+        """
+        Set the used flag for one point in a bucket.
+
+        point_index is the point's local index within that bucket.
+        """
+
+        path = self.bucket_path(key)
+
+        records = np.memmap(
+            path,
+            dtype=POINT_DTYPE,
+            mode="r+",
+        )
+
+        if not 0 <= point_index < len(records):
+            raise IndexError(
+                f"point index {point_index} outside bucket {key}"
+            )
+
+        records[point_index]["used"] = int(used)
+
+        records.flush()
+
+        del records
+
+    def set_points_used(
+        self,
+        key: BucketKey,
+        point_indices,
+        used: bool = True,
+    ) -> None:
+        """Set used flags for several local point indices."""
+
+        path = self.bucket_path(key)
+
+        records = np.memmap(
+            path,
+            dtype=POINT_DTYPE,
+            mode="r+",
+        )
+
+        indices = np.asarray(
+            point_indices,
+            dtype=np.int64,
+        )
+
+        if len(indices) == 0:
+            return
+
+        if (
+            np.any(indices < 0)
+            or np.any(indices >= len(records))
+        ):
+            raise IndexError(
+                f"point index outside bucket {key}"
+            )
+
+        records["used"][indices] = int(used)
+
+        records.flush()
+
+        del records
 
     def load_bucket(
         self,
         key: BucketKey,
     ) -> np.ndarray:
-        """Load one bucket into memory."""
+        """Load bucket records including the used flag."""
 
-        data = np.fromfile(
+        return np.fromfile(
             self.bucket_path(key),
-            dtype=np.float64,
+            dtype=POINT_DTYPE,
         )
-
-        if data.size % 3:
-            raise ValueError(
-                f"corrupt bucket file for {key}: "
-                "not divisible into XYZ triples"
-            )
-
-        return data.reshape((-1, 3))
 
     def neighbor_buckets(
         self,
@@ -246,7 +340,7 @@ class BucketGrid:
             for j in range(self.ny):
                 yield i, j
 
-        def get_bucket_bounds(
+    def get_bucket_bounds(
         self,
         key: BucketKey,
     ) -> tuple[float, float, float, float]:

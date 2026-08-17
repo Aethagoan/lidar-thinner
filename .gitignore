@@ -23,3 +23,4 @@ venv/
 # Other
 .env
 buckets
+bucket_dump.txt
