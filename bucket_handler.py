@@ -35,30 +35,19 @@ class BucketGrid:
 
     Parameters
     ----------
-    points
-        (N, 3) array‑like of point coordinates.
     bucket_size
         Size of a bucket in the same units as *points*.
     """
 
-    def __init__(self, points: np.ndarray, bucket_size: float):
+    # unfinished! please make this so that we don't need a cellsize thing. We just want to pass a bucket size and pass the bounds/size of the data, then this will construct the right structure by making enough buckets by calculating how many buckets cover the whole area, creates the grid. Loading happens separately, meaning we should have functions for that.
+    def __init__(self, bucket_size: float,):
         self.bucket_size = float(bucket_size)
-        pts = np.asarray(points, dtype=float)
-        if pts.ndim != 2 or pts.shape[1] != 3:
-            raise ValueError("points must be an (N,3) array")
-        self.points = pts
-        self.cells: Dict[BucketKey, List[int]] = defaultdict(list)
-        for idx, p in enumerate(pts):
-            key = self._bucket_key(p)
-            self.cells[key].append(idx)
+        self.buckets: Dict[BucketKey, List[int]] = defaultdict(list)
 
-    def _bucket_key(self, point: np.ndarray) -> BucketKey:
-        return tuple(np.floor_divide(point[:2], self.bucket_size).astype(int))
+    def get_bucket_key_for_point(self, point: np.ndarray) -> BucketKey:
+        return tuple(np.floor_divide(point[:2], self.bucket_size).astype(int)) #????? are we doing a motron? it doesn't need to be this complicated
 
-    def cell_index(self, point: np.ndarray) -> BucketKey:
-        return self._bucket_key(point)
-
-    def neighbor_cells(self, key: BucketKey) -> List[BucketKey]:
+    def neighbor_buckets(self, key: BucketKey) -> List[BucketKey]:
         i, j = key
         neighbors: List[BucketKey] = []
         for di in (-1, 0, 1):
@@ -68,11 +57,14 @@ class BucketGrid:
                     neighbors.append(nkey)
         return neighbors
 
-    def points_in_cell(self, key: BucketKey) -> Iterable[int]:
-        return self.cells.get(key, ())
+    def add_point(self, point):
+        self.buckets[get_bucket_key_for_point(point)].push(point)
 
-    def all_cells(self) -> Iterable[BucketKey]:
-        return self.cells.keys()
+    def return_bucket(self, key: BucketKey) -> Iterable[int]:
+        return self.buckets.get(key, ())
+
+    def return_all_bucket_keys(self) -> Iterable[BucketKey]:
+        return self.buckets.keys()
 
 # ---------------------------------------------------------------------------
 # Triangle bucket overlap helper
