@@ -47,3 +47,14 @@
 ---
 
 This document must be the single source of truth for all agent implementations. Any deviation should be reported to the maintainer.
+
+## Senior Dev Requests / Specifications
+
+- **Uniform plane triangle count**: For a perfect plane, the mesh should produce 2‑4 triangles per plane. The current algorithm often generates a large number of triangles due to over‑segmentation; adjust the triangle generation logic to merge adjacent coplanar facets.
+- **PDAL import**: Integrate PDAL for reading LAS/LAZ files. Ensure `import pdal` is available and provide a helper that loads a file into a NumPy array. This will replace the manual binary parsing.
+- **Exporting laz files**: Add a function `export_laz(points: np.ndarray, output_path: str)` that writes points to a laz file using PDAL's writer.
+- **KD‑tree structure**: Use `scipy.spatial.KDTree` for spatial queries instead of a custom structure. Create a wrapper that builds the tree from point coordinates and offers `query_radius` functionality.
+- **Conda environment**: The correct environment is `lidar-thinner-env`. Activate it with `conda activate lidar-thinner-env` before running any scripts. Document this requirement in the README and in the AGENTS.md section.
+
+
+python -m unittest discover -s tests -q  
