@@ -40,13 +40,13 @@ _FEET_TO_METRES: float = 0.3048
 # Public API
 # ---------------------------------------------------------------------------
 
-def load_and_bucket(
+def laz_to_bucket(
     file_path: str,
     *,
     temp_dir: Path | None = None,
     bucket_size_feet: float = 10.0,
     chunk_size: int = CHUNK_SIZE,
-) -> Dict[Tuple[int, int, int], Path]:
+) -> Dict[Tuple[int, int], Path]:
     """Load a LAS/LAZ file in chunks and bucket points.
 
     Parameters
@@ -64,9 +64,10 @@ def load_and_bucket(
 
     Returns
     -------
-    Dict[Tuple[int, int, int], Path]
-        Mapping from bucket grid coordinates to the file path containing the
-        points for that bucket.
+    Dict[Tuple[int, int], Path]
+        Mapping from 2‑D bucket grid coordinates to the file path containing
+        the points for that bucket.
+    
     """
     logger = logging.getLogger(__name__)
     logger.debug("Starting load_and_bucket for %s", file_path)
@@ -88,7 +89,7 @@ def load_and_bucket(
     bucket_size_m: float = bucket_size_feet * _FEET_TO_METRES
 
     # Mapping from bucket key to file path.
-    bucket_files: Dict[Tuple[int, int, int], Path] = {}
+    bucket_files: Dict[Tuple[int, int], Path] = {}
 
     offset = 0
     while True:
@@ -122,21 +123,22 @@ def load_and_bucket(
             .T
 
         # Compute bucket indices for all points in this chunk.
-        indices = np.floor_divide(points, bucket_size_m).astype(int)
+        # Use only X and Y for bucket indexing.
+        indices = np.floor_divide(points[:, :2], bucket_size_m).astype(int)
         # Group points by bucket.
-        for bucket_idx, bucket_points in zip(indices, points):
+        for bucket_idx, bucket_point in zip(indices, points):
             key = tuple(bucket_idx)
             file_path = bucket_files.get(key)
             if file_path is None:
                 # Create a new file for this bucket.
-                file_path = temp_dir / f"bucket_{key[0]}_{key[1]}_{key[2]}.txt"
+                file_path = temp_dir / f"bucket_{key[0]}_{key[1]}.bin"
                 bucket_files[key] = file_path
                 # Ensure file is empty.
                 file_path.unlink(missing_ok=True)
             # Append points to bucket file.
             with file_path.open("ab") as f:
                 # Write raw binary floats (x, y, z) as 3×float64.
-                f.write(bucket_points.tobytes())
+                f.write(bucket_point.tobytes())
 
         logger.debug(
             "Processed %s points from offset %s; buckets %s", len(points), offset, list(bucket_files.keys())[:3]
@@ -150,6 +152,36 @@ def load_and_bucket(
 
     logger.info("Bucketed points into %s files in %s", len(bucket_files), temp_dir)
     return bucket_files
+
+# ---------------------------------------------------------------------------
+# End of module
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Bucket file loader
+# ---------------------------------------------------------------------------
+
+def bucket_to_memory(bucket_file: Path | str) -> np.ndarray:
+    """Load a previously bucketed binary file.
+
+    Parameters
+    ----------
+    bucket_file:
+        Path to a bucket file produced by :func:`load_and_bucket`.
+
+    Returns
+    -------
+    np.ndarray
+        Array of shape ``(N, 3)`` containing X, Y, Z coordinates.
+    """
+    path = Path(bucket_file)
+    if not path.is_file():
+        raise FileNotFoundError(f"Bucket file {bucket_file} does not exist")
+    # Read all bytes and interpret as float64 triples.
+    data = np.fromfile(path, dtype=np.float64)
+    if data.size % 3 != 0:
+        raise ValueError("Bucket file size is not a multiple of 3 float64 values")
+    return data.reshape((-1, 3))
 
 # ---------------------------------------------------------------------------
 # End of module
