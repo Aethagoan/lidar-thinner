@@ -3,6 +3,7 @@ from __future__ import annotations
 import shutil
 import sys
 from pathlib import Path
+import time
 
 import numpy as np
 
@@ -59,6 +60,7 @@ def dump_buckets(grid: BucketGrid, output_path: Path) -> None:
 def run_test(
     name: str,
     lazpath,
+    bucket_size:float,
     tolerance: float,
     output_path: Path,
 ) -> None:
@@ -70,10 +72,33 @@ def run_test(
 
     grid = BucketGrid(
         bounds=get_laz_bounds(lazpath),
-        directory=output_path
+        directory=output_path,
+        bucket_size=bucket_size
     )
 
     laz_to_bucket(grid, lazpath)
+
+    total_points = 0
+    nonempty_buckets = 0
+    largest_bucket = 0
+
+    for key in grid.return_all_bucket_keys():
+        records = grid.load_bucket(key)
+        count = len(records)
+
+        total_points += count
+
+        if count > 0:
+            nonempty_buckets += 1
+            largest_bucket = max(largest_bucket, count)
+
+    print("Total points:", total_points)
+    print("Total buckets:", grid.shape[0] * grid.shape[1])
+    print("Non-empty buckets:", nonempty_buckets)
+    print("Largest bucket:", largest_bucket)
+
+    input("Press Enter to continue...")
+
     simplifier = SurfaceSimplifier(
         bucket_grid=grid,
         tolerance=tolerance,
@@ -81,8 +106,14 @@ def run_test(
 
     before_used = count_used_points(grid)
 
+    print("starting simplifier")
+    start_time = time.perf_counter()
+
     triangles = simplifier.simplify()
 
+    end_time = time.perf_counter()
+    elapsed = end_time - start_time
+    print(f"done! in {elapsed:.4f} seconds")
     after_used = count_used_points(grid)
 
     # Triangle.indices are global indices in the simplifier's loaded point array.
@@ -118,5 +149,6 @@ if __name__ == "__main__":
         name="simple laz test",
         lazpath="./tests/simple.laz",
         tolerance=0.03,
+        bucket_size=500.0,
         output_path=output_path,
     )

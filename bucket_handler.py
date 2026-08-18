@@ -25,7 +25,7 @@ class BucketGrid:
         self,
         bounds: tuple[float, float, float, float],
         directory: Path | str,
-        bucket_size:float = 100.0,
+        bucket_size:float = 20.0,
     ):
         if bucket_size <= 0:
             raise ValueError("bucket_size must be greater than 0")

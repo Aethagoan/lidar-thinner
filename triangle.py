@@ -79,38 +79,26 @@ class Triangle:
 
     def check_point_inside_triangle(self, point):
         """
-        Return True when the point's projection onto the triangle plane
-        lies inside or on the triangle boundary.
+        Return True when the point's XY position lies inside or on
+        the XY footprint of the triangle.
         """
 
-        a = self._project_to_2d(
-            self.vertices[0]
-        )
-
-        b = self._project_to_2d(
-            self.vertices[1]
-        )
-
-        c = self._project_to_2d(
-            self.vertices[2]
-        )
-
-        p = self._project_to_2d(point)
+        a = self.vertices[0][:2]
+        b = self.vertices[1][:2]
+        c = self.vertices[2][:2]
+        p = point[:2]
 
         def cross_2d(p1, p2, p3):
             return (
-                (p2[0] - p1[0])
-                * (p3[1] - p1[1])
-                -
-                (p2[1] - p1[1])
-                * (p3[0] - p1[0])
+                (p2[0] - p1[0]) * (p3[1] - p1[1])
+                - (p2[1] - p1[1]) * (p3[0] - p1[0])
             )
 
         d1 = cross_2d(a, b, p)
         d2 = cross_2d(b, c, p)
         d3 = cross_2d(c, a, p)
 
-        epsilon = 1e-12
+        epsilon = 1e-9
 
         has_negative = (
             d1 < -epsilon
@@ -124,10 +112,7 @@ class Triangle:
             or d3 > epsilon
         )
 
-        return not (
-            has_negative
-            and has_positive
-        )
+        return not (has_negative and has_positive)
 
     def check_point_in_tolerance(
         self,

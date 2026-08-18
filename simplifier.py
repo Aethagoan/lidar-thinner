@@ -26,6 +26,7 @@ class SurfaceSimplifier:
         bucket_grid: BucketGrid,
         tolerance: float = 0.02,
     ) -> None:
+        print("Entering __init__")
         if tolerance < 0:
             raise ValueError("tolerance must be >= 0")
 
@@ -37,6 +38,7 @@ class SurfaceSimplifier:
 
     def simplify(self) -> list[Triangle]:
         """Return a list of valid Triangle objects covering the point cloud."""
+        print("Entering simplify")
         self._load_points()
 
         if len(self.points) < 3:
@@ -52,7 +54,6 @@ class SurfaceSimplifier:
         first = self._create_triangle_from_baseline(
             baseline=(sw, se),
             direction=initial_direction,
-            preferred_candidate=ne,
         )
 
         if first is None:
@@ -105,6 +106,7 @@ class SurfaceSimplifier:
 
     def _load_points(self) -> None:
         """Load all disk-backed buckets and retain global indices per bucket."""
+        print("Entering _load_points")
         chunks: list[np.ndarray] = []
         self.bucket_indices = {}
         offset = 0
@@ -149,6 +151,7 @@ class SurfaceSimplifier:
         corner point from that bucket.
         """
 
+        print("Entering _find_initial_points")
         nx, ny = self.bucket_grid.shape
 
         x_tolerance = self.bucket_grid.bucket_size * 0.1
@@ -305,50 +308,60 @@ class SurfaceSimplifier:
         self,
         baseline: tuple[int, int],
         direction: np.ndarray,
-        preferred_candidate: int | None = None,
     ) -> Triangle | None:
-        """
-        Create one valid triangle from a baseline.
 
-        If an interior point violates tolerance, that point becomes the new
-        candidate third corner and the triangle is checked again.
-        """
         a, b = baseline
 
         if a == b:
             return None
 
-        if np.linalg.norm(self.points[b, :2] - self.points[a, :2]) <= 1e-12:
+        if np.linalg.norm(
+            self.points[b, :2] - self.points[a, :2]
+        ) <= 1e-12:
             return None
 
-        attempted: set[int] = set()
-        excluded: set[int] = {a, b}
-        candidate = preferred_candidate
+        excluded = {a, b}
 
-        while True:
-            if (
-                candidate is None
-                or candidate in attempted
-                or candidate in excluded
-                or not self._is_on_search_side(a, candidate, direction)
-            ):
-                candidate = self._find_candidate(
-                    a,
-                    b,
-                    direction,
-                    excluded | attempted,
-                )
+        # Find the initial candidate.
+        candidate = self._find_candidate(
+            a,
+            b,
+            direction,
+            excluded,
+        )
 
-            if candidate is None:
+        attempted = set()
+
+        while candidate is not None:
+
+            # A repeated candidate means refinement is cycling.
+            if candidate in attempted:
+                print("\nCYCLE DETECTED")
+                print("baseline A:", a, self.points[a])
+                print("baseline B:", b, self.points[b])
+                print("candidate:", candidate, self.points[candidate])
+                print("attempted:", attempted)
+
                 return None
 
             attempted.add(candidate)
 
             try:
-                triangle = Triangle(self.points, [a, b, candidate])
+                triangle = Triangle(
+                    self.points,
+                    [a, b, candidate],
+                )
             except (ValueError, FloatingPointError):
+                # Initial candidate was geometrically unusable.
                 excluded.add(candidate)
-                candidate = None
+
+                candidate = self._find_candidate(
+                    a,
+                    b,
+                    direction,
+                    excluded,
+                )
+
                 continue
 
             violating = self._find_violating_point(triangle)
@@ -356,12 +369,10 @@ class SurfaceSimplifier:
             if violating is None:
                 return triangle
 
-            if violating in attempted:
-                excluded.add(candidate)
-                candidate = None
-                continue
-
+            # From this point forward, ONLY follow violating points.
             candidate = violating
+
+        return None
 
     def _find_candidate(
         self,
@@ -370,10 +381,7 @@ class SurfaceSimplifier:
         direction: np.ndarray,
         excluded: set[int],
     ) -> int | None:
-        """
-        Search buckets outward from the baseline and choose the point furthest
-        from the baseline on the permitted side.
-        """
+
         pa = self.points[a]
         pb = self.points[b]
 
@@ -382,12 +390,15 @@ class SurfaceSimplifier:
             self.bucket_grid.get_bucket_key_for_point(pb),
         }
 
-        visited: set[BucketKey] = set()
+        visited = set()
         frontier = set(start_buckets)
 
+        points_checked = 0
+
         while frontier:
-            next_frontier: set[BucketKey] = set()
-            best_idx: int | None = None
+            next_frontier = set()
+
+            best_idx = None
             best_distance = -np.inf
 
             for bucket in frontier:
@@ -400,12 +411,18 @@ class SurfaceSimplifier:
                     bucket,
                     np.empty(0, dtype=np.int64),
                 ):
+                    points_checked += 1
+
                     idx = int(raw_idx)
 
                     if idx in excluded:
                         continue
 
-                    if not self._is_on_search_side(a, idx, direction):
+                    if not self._is_on_search_side(
+                        a,
+                        idx,
+                        direction,
+                    ):
                         continue
 
                     distance = self._distance_from_line_xy(
@@ -423,9 +440,21 @@ class SurfaceSimplifier:
                         next_frontier.add(neighbor)
 
             if best_idx is not None:
+                print(
+                    f"    find_candidate: "
+                    f"{len(visited)} buckets, "
+                    f"{points_checked} points"
+                )
+
                 return best_idx
 
             frontier = next_frontier
+
+        print(
+            f"    find_candidate FAILED: "
+            f"{len(visited)} buckets, "
+            f"{points_checked} points"
+        )
 
         return None
 
@@ -434,6 +463,7 @@ class SurfaceSimplifier:
         Return the worst point inside the triangle whose plane distance exceeds
         tolerance. Only buckets intersecting the triangle are inspected.
         """
+        # print("Entering _find_violating_point")
         bucket_keys = self.bucket_grid.get_bucket_keys_for_triangle(triangle)
 
         worst_idx: int | None = None
@@ -471,6 +501,7 @@ class SurfaceSimplifier:
         parent_edge: tuple[int, int] | None,
     ) -> None:
         """Queue free edges, searching away from the triangle's third vertex."""
+        print("Entering _queue_triangle_edges")
         if len(triangle.indices) != 3:
             raise ValueError("Triangle must contain exactly three indices")
 
@@ -493,6 +524,7 @@ class SurfaceSimplifier:
         target: int,
     ) -> np.ndarray:
         """Return an XY normal to A->B pointing toward target."""
+        print("Entering _direction_toward_point")
         pa = self.points[a, :2]
         pb = self.points[b, :2]
         pt = self.points[target, :2]
@@ -517,6 +549,7 @@ class SurfaceSimplifier:
         b: int,
         inside_point: int,
     ) -> np.ndarray:
+        print("Entering _direction_away_from_point")
         return -self._direction_toward_point(a, b, inside_point)
 
     def _is_on_search_side(
@@ -525,6 +558,7 @@ class SurfaceSimplifier:
         point_idx: int,
         direction: np.ndarray,
     ) -> bool:
+        # print("Entering _is_on_search_side")
         origin = self.points[baseline_start, :2]
         point = self.points[point_idx, :2]
         return float(np.dot(point - origin, direction)) > 1e-12
@@ -535,6 +569,7 @@ class SurfaceSimplifier:
         line_a: np.ndarray,
         line_b: np.ndarray,
     ) -> float:
+        # print("Entering _distance_from_line_xy")
         edge = line_b[:2] - line_a[:2]
         length = np.linalg.norm(edge)
 
@@ -547,10 +582,12 @@ class SurfaceSimplifier:
 
     @staticmethod
     def _edge_key(a: int, b: int) -> tuple[int, int]:
+        print("Entering _edge_key")
         return tuple(sorted((int(a), int(b))))
 
     @staticmethod
     def _triangle_key(triangle: Triangle) -> tuple[int, int, int]:
+        print("Entering _triangle_key")
         return tuple(sorted(map(int, triangle.indices)))
 
     @staticmethod
@@ -559,4 +596,5 @@ class SurfaceSimplifier:
         b: float,
         tolerance: float,
     ) -> bool:
+        print("Entering _values_are_similar")
         return abs(a - b) <= tolerance
